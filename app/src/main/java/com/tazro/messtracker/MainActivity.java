@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
                     "MessTracker Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Due reminders, advance alerts, and manager updates");
+            channel.setDescription("Due reminders, advance alerts, payment updates, and manager notices");
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -156,7 +156,6 @@ public class MainActivity extends Activity {
             boolean firstMealAlerted = prefs.getBoolean("first_meal_alerted", false);
             boolean highDueAlerted = prefs.getBoolean("high_due_alerted", false);
 
-            // 1. 0 ya negative se pehli baar meal khakar positive due hone par Advance Reminder
             if (dueAmount > 0 && lastDue <= 0 && !firstMealAlerted) {
                 showNotification(
                         1001,
@@ -168,7 +167,6 @@ public class MainActivity extends Activity {
                 prefs.edit().putBoolean("first_meal_alerted", false).apply();
             }
 
-            // 2. Due ₹500 ya usse zyada hone par Payment Alert
             if (dueAmount >= 500 && !highDueAlerted) {
                 showNotification(
                         1002,
@@ -184,20 +182,17 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void reportManagerUpdate(String key, String newValue) {
+        public void reportUpdate(String key, String title, String newValue) {
             if (newValue == null || newValue.trim().isEmpty()) return;
-            String savedKey = "mgr_" + key;
+            String savedKey = "upd_" + key;
             String oldValue = prefs.getString(savedKey, "");
 
-            if (!oldValue.isEmpty() && !oldValue.equals(newValue)) {
-                String title = "Mess Update";
-                if (key.equals("notice")) title = "New Notice Posted";
-                else if (key.equals("menu")) title = "Mess Menu Updated";
-                else if (key.equals("rate")) title = "Meal Rate Updated";
-
-                showNotification(2000 + key.hashCode(), title, newValue);
+            if (!oldValue.equals(newValue)) {
+                if (!oldValue.isEmpty()) {
+                    showNotification(2000 + Math.abs(key.hashCode() % 1000), title, newValue);
+                }
+                prefs.edit().putString(savedKey, newValue).apply();
             }
-            prefs.edit().putString(savedKey, newValue).apply();
         }
     }
 
@@ -234,26 +229,32 @@ public class MainActivity extends Activity {
                 + "      if (window.AndroidBridge) window.AndroidBridge.reportBalance(val);"
                 + "    }"
                 + "  }"
+                + "  if (!window.AndroidBridge) return;"
                 + "  try {"
-                + "    var allEls = document.querySelectorAll('[id*=\"notice\" i], [class*=\"notice\" i]');"
-                + "    if (allEls.length > 0 && window.AndroidBridge) {"
-                + "      var t = allEls[0].innerText.trim().slice(0, 140);"
-                + "      if (t) window.AndroidBridge.reportManagerUpdate('notice', t);"
+                + "    var bodyText = document.body.innerText || '';"
+                + "    var menuMatch = bodyText.match(/Today's Menu\\s*\\n([^\\n]+)/i);"
+                + "    if (menuMatch && menuMatch[1]) window.AndroidBridge.reportUpdate('menu', 'Mess Menu Updated', menuMatch[1].trim());"
+                + "    var noticeMatch = bodyText.match(/Active Notices\\s*\\n([^\\n]+)/i);"
+                + "    if (noticeMatch && noticeMatch[1] && !noticeMatch[1].includes('No active notice')) {"
+                + "      window.AndroidBridge.reportUpdate('notice', 'New Notice Posted', noticeMatch[1].trim());"
                 + "    }"
-                + "    var menuEls = document.querySelectorAll('[id*=\"menu\" i], [class*=\"menu\" i]');"
-                + "    if (menuEls.length > 0 && window.AndroidBridge) {"
-                + "      var m = menuEls[0].innerText.trim().slice(0, 140);"
-                + "      if (m) window.AndroidBridge.reportManagerUpdate('menu', m);"
+                + "    var actMatch = bodyText.match(/(Your payment of[^\\n]+|VERIFIED[^\\n]*|REJECTED[^\\n]*)/i);"
+                + "    if (actMatch && actMatch[1]) {"
+                + "      window.AndroidBridge.reportUpdate('payment_act', 'Payment Update', actMatch[1].trim());"
                 + "    }"
-                + "    var rateEls = document.querySelectorAll('[id*=\"rate\" i], [class*=\"rate\" i], [id*=\"mealAmount\" i]');"
-                + "    if (rateEls.length > 0 && window.AndroidBridge) {"
-                + "      var r = rateEls[0].innerText.trim().slice(0, 100);"
-                + "      if (r) window.AndroidBridge.reportManagerUpdate('rate', r);"
+                + "    var pendMatch = bodyText.match(/Pending Verifications\\s*\\n(\\d+\\s*waiting)/i);"
+                + "    if (pendMatch && pendMatch[1] && !pendMatch[1].startsWith('0')) {"
+                + "      window.AndroidBridge.reportUpdate('pending_mgr', 'Pending Verifications', pendMatch[1].trim() + ' for your approval.');"
+                + "    }"
+                + "    var rateMatch = bodyText.match(/Breakfast\\s*\\((₹\\d+)\\)|Lunch\\s*\\((₹\\d+)\\)|Dinner\\s*\\((₹\\d+)\\)/gi);"
+                + "    if (rateMatch && rateMatch.length > 0) {"
+                + "      window.AndroidBridge.reportUpdate('rates', 'Meal Rate Updated', rateMatch.join(', '));"
                 + "    }"
                 + "  } catch(e) {}"
                 + "}"
                 + "scanPage();"
-                + "var observer = new MutationObserver(function() { scanPage(); });"
+                + "setInterval(scanPage, 4000);"
+                + "var observer = new MutationObserver(scanPage);"
                 + "observer.observe(document.body, { childList: true, subtree: true, characterData: true });"
                 + "})();";
         view.evaluateJavascript(js, null);
