@@ -1,19 +1,51 @@
 package com.tazro.messtracker;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
+import androidx.core.app.NotificationCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 public class MainActivity extends Activity {
+    private static final String APP_URL = "https://messtracker.pages.dev";
+    private static final String CHANNEL_ID = "messtracker_alerts";
+    private static final String PREFS_NAME = "MessTrackerAlerts";
+
     private WebView webView;
+    private SwipeRefreshLayout swipeRefresh;
+    private boolean doubleBackPressedOnce = false;
+    private SharedPreferences prefs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+
+        createNotificationChannel();
+        requestNotificationPermissionIfNeeded();
+
+        swipeRefresh = new SwipeRefreshLayout(this);
+        swipeRefresh.setColorSchemeColors(Color.parseColor("#22C55E"), Color.parseColor("#3B82F6"));
+        swipeRefresh.setProgressBackgroundColorSchemeColor(Color.parseColor("#111111"));
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#000000"));
@@ -28,18 +60,203 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
+        webView.addJavascriptInterface(new MessBridge(), "AndroidBridge");
+
+        swipeRefresh.addView(webView);
+        setContentView(swipeRefresh);
+
+        swipeRefresh.setOnRefreshListener(() -> webView.reload());
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 view.loadUrl(url);
                 return true;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                swipeRefresh.setRefreshing(false);
+                if (url.startsWith("http")) {
+                    injectSmartFeatures(view);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    swipeRefresh.setRefreshing(false);
+                    String offlineHtml = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>"
+                            + "<style>body{margin:0;height:100vh;background:#000;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;}"
+                            + ".icon{font-size:52px;margin-bottom:12px;}h2{margin:0 0 8px;}p{color:#9ca3af;margin:0 0 24px;font-size:14px;}"
+                            + "button{background:#22c55e;color:#000;border:none;padding:12px 28px;border-radius:10px;font-weight:bold;font-size:15px;}</style></head>"
+                            + "<body><div class='icon'>📡</div><h2>No Internet Connection</h2><p>Apna mobile data ya Wi-Fi check karein aur dubara try karein.</p>"
+                            + "<button onclick=\"window.location.href='" + APP_URL + "'\">Retry</button></body></html>";
+                    view.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null);
+                }
+            }
         });
 
         webView.setWebChromeClient(new WebChromeClient());
-        webView.loadUrl("https://messtracker.pages.dev");
+        webView.loadUrl(APP_URL);
+    }
 
-        setContentView(webView);
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    "MessTracker Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Due alerts, Advance reminders aur Manager notices");
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+            }
+        }
+    }
+
+    private void showNotification(int id, String title, String message) {
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+        manager.notify(id, builder.build());
+    }
+
+    public class MessBridge {
+        @JavascriptInterface
+        public void reportBalance(double dueAmount) {
+            double lastDue = Double.longBitsToDouble(
+                    prefs.getLong("last_due", Double.doubleToRawLongBits(0.0))
+            );
+            boolean firstMealAlerted = prefs.getBoolean("first_meal_alerted", false);
+            boolean highDueAlerted = prefs.getBoolean("high_due_alerted", false);
+
+            // 1. 0 ya negative se pehli baar meal khakar positive due hone par Advance Reminder
+            if (dueAmount > 0 && lastDue <= 0 && !firstMealAlerted) {
+                showNotification(
+                        1001,
+                        "Advance Jama Karein",
+                        "Aapne meal start kar diya hai (Due: ₹" + (int) dueAmount + "). Aage ke meals ke liye advance jama kar sakte hain."
+                );
+                prefs.edit().putBoolean("first_meal_alerted", true).apply();
+            } else if (dueAmount <= 0) {
+                prefs.edit().putBoolean("first_meal_alerted", false).apply();
+            }
+
+            // 2. Due ₹500 ya usse zyada hone par Payment Alert
+            if (dueAmount >= 500 && !highDueAlerted) {
+                showNotification(
+                        1002,
+                        "Payment Due Alert (₹" + (int) dueAmount + ")",
+                        "Aapka mess due ₹" + (int) dueAmount + " ho gaya hai (₹500 se zyada). Kripya jaldi payment clear karein."
+                );
+                prefs.edit().putBoolean("high_due_alerted", true).apply();
+            } else if (dueAmount < 500) {
+                prefs.edit().putBoolean("high_due_alerted", false).apply();
+            }
+
+            prefs.edit().putLong("last_due", Double.doubleToRawLongBits(dueAmount)).apply();
+        }
+
+        @JavascriptInterface
+        public void reportManagerUpdate(String key, String newValue) {
+            if (newValue == null || newValue.trim().isEmpty()) return;
+            String savedKey = "mgr_" + key;
+            String oldValue = prefs.getString(savedKey, "");
+
+            if (!oldValue.isEmpty() && !oldValue.equals(newValue)) {
+                String title = "Mess Update";
+                if (key.equals("notice")) title = "Naya Notice";
+                else if (key.equals("menu")) title = "Mess Menu Change Hua";
+                else if (key.equals("rate")) title = "Meal Amount Update Hua";
+
+                showNotification(2000 + key.hashCode(), title, newValue);
+            }
+            prefs.edit().putString(savedKey, newValue).apply();
+        }
+    }
+
+    private void injectSmartFeatures(WebView view) {
+        String js = "(function() {"
+                + "function scanPage() {"
+                + "  var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);"
+                + "  var node;"
+                + "  while (node = walker.nextNode()) {"
+                + "    var text = node.nodeValue;"
+                + "    if (!text) continue;"
+                + "    var negMatch = text.match(/due\\s*[:\\-]?\\s*(₹|Rs\\.?\\s*)?\\s*-\\s*(\\d+(?:\\.\\d+)?)/i);"
+                + "    if (negMatch) {"
+                + "      var sym = negMatch[1] ? negMatch[1].trim() : '₹';"
+                + "      var amt = parseFloat(negMatch[2]);"
+                + "      node.nodeValue = text.replace(negMatch[0], 'Advance: ' + sym + amt);"
+                + "      if (node.parentElement) {"
+                + "        node.parentElement.style.color = '#22c55e';"
+                + "        node.parentElement.style.fontWeight = 'bold';"
+                + "      }"
+                + "      if (window.AndroidBridge) window.AndroidBridge.reportBalance(-amt);"
+                + "      continue;"
+                + "    }"
+                + "    var posMatch = text.match(/due\\s*[:\\-]?\\s*(₹|Rs\\.?\\s*)?\\s*(\\d+(?:\\.\\d+)?)/i);"
+                + "    if (posMatch) {"
+                + "      var val = parseFloat(posMatch[2]);"
+                + "      var symP = posMatch[1] ? posMatch[1].trim() : '₹';"
+                + "      if (val === 0) {"
+                + "        node.nodeValue = text.replace(posMatch[0], 'Settled: ' + symP + '0');"
+                + "        if (node.parentElement) node.parentElement.style.color = '#22c55e';"
+                + "      } else if (val > 0 && node.parentElement) {"
+                + "        node.parentElement.style.color = '#ef4444';"
+                + "      }"
+                + "      if (window.AndroidBridge) window.AndroidBridge.reportBalance(val);"
+                + "    }"
+                + "  }"
+                + "  try {"
+                + "    var allEls = document.querySelectorAll('[id*=\"notice\" i], [class*=\"notice\" i]');"
+                + "    if (allEls.length > 0 && window.AndroidBridge) {"
+                + "      var t = allEls[0].innerText.trim().slice(0, 140);"
+                + "      if (t) window.AndroidBridge.reportManagerUpdate('notice', t);"
+                + "    }"
+                + "    var menuEls = document.querySelectorAll('[id*=\"menu\" i], [class*=\"menu\" i]');"
+                + "    if (menuEls.length > 0 && window.AndroidBridge) {"
+                + "      var m = menuEls[0].innerText.trim().slice(0, 140);"
+                + "      if (m) window.AndroidBridge.reportManagerUpdate('menu', m);"
+                + "    }"
+                + "    var rateEls = document.querySelectorAll('[id*=\"rate\" i], [class*=\"rate\" i], [id*=\"mealAmount\" i]');"
+                + "    if (rateEls.length > 0 && window.AndroidBridge) {"
+                + "      var r = rateEls[0].innerText.trim().slice(0, 100);"
+                + "      if (r) window.AndroidBridge.reportManagerUpdate('rate', r);"
+                + "    }"
+                + "  } catch(e) {}"
+                + "}"
+                + "scanPage();"
+                + "var observer = new MutationObserver(function() { scanPage(); });"
+                + "observer.observe(document.body, { childList: true, subtree: true, characterData: true });"
+                + "})();";
+        view.evaluateJavascript(js, null);
     }
 
     @Override
@@ -47,7 +264,13 @@ public class MainActivity extends Activity {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
-            super.onBackPressed();
+            if (doubleBackPressedOnce) {
+                super.onBackPressed();
+                return;
+            }
+            this.doubleBackPressedOnce = true;
+            Toast.makeText(this, "Exit karne ke liye ek baar aur back dabayein", Toast.LENGTH_SHORT).show();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> doubleBackPressedOnce = false, 2000);
         }
     }
 }
