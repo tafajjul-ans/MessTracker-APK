@@ -215,7 +215,7 @@ public class MainActivity extends Activity {
                 + "      var m = raw.match(/(dues?|advance|settled)\\s*[:\\-]?\\s*(₹|Rs\\.?\\s*)?\\s*(-?\\d+(?:\\.\\d+)?)/i);"
                 + "      if (!m) continue;"
                 + "      var label = m[1].toLowerCase();"
-                + "      var num = parseFloat(m[3]);"
+                + "      var label = m[1].toLowerCase(); var num = parseFloat(m[3]); if (label === 'advance' && num > 0) num = -num;"
                 + "      if (label === 'advance' && num > 0) num = -num;"
                 + "      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);"
                 + "      var tn;"
