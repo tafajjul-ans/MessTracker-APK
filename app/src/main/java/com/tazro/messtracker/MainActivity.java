@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
                             + "<style>body{margin:0;height:100vh;background:#000;color:#fff;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;}"
                             + ".icon{font-size:52px;margin-bottom:12px;}h2{margin:0 0 8px;}p{color:#9ca3af;margin:0 0 24px;font-size:14px;}"
                             + "button{background:#22c55e;color:#000;border:none;padding:12px 28px;border-radius:10px;font-weight:bold;font-size:15px;}</style></head>"
-                            + "<body><div class='icon'>📡</div><h2>No Internet Connection</h2><p>Apna mobile data ya Wi-Fi check karein aur dubara try karein.</p>"
+                            + "<body><div class='icon'>📡</div><h2>No Internet Connection</h2><p>Please check your mobile data or Wi-Fi and try again.</p>"
                             + "<button onclick=\"window.location.href='" + APP_URL + "'\">Retry</button></body></html>";
                     view.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null);
                 }
@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
                     "MessTracker Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Due alerts, Advance reminders aur Manager notices");
+            channel.setDescription("Due reminders, advance alerts, and manager updates");
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -160,8 +160,8 @@ public class MainActivity extends Activity {
             if (dueAmount > 0 && lastDue <= 0 && !firstMealAlerted) {
                 showNotification(
                         1001,
-                        "Advance Jama Karein",
-                        "Aapne meal start kar diya hai (Due: ₹" + (int) dueAmount + "). Aage ke meals ke liye advance jama kar sakte hain."
+                        "Advance Payment Suggested",
+                        "Your meal billing has started (Current Due: ₹" + (int) dueAmount + "). Consider depositing an advance to keep your balance clear."
                 );
                 prefs.edit().putBoolean("first_meal_alerted", true).apply();
             } else if (dueAmount <= 0) {
@@ -172,8 +172,8 @@ public class MainActivity extends Activity {
             if (dueAmount >= 500 && !highDueAlerted) {
                 showNotification(
                         1002,
-                        "Payment Due Alert (₹" + (int) dueAmount + ")",
-                        "Aapka mess due ₹" + (int) dueAmount + " ho gaya hai (₹500 se zyada). Kripya jaldi payment clear karein."
+                        "Payment Due Reminder (₹" + (int) dueAmount + ")",
+                        "Your mess balance has reached ₹" + (int) dueAmount + ". Please clear your pending dues at your convenience."
                 );
                 prefs.edit().putBoolean("high_due_alerted", true).apply();
             } else if (dueAmount < 500) {
@@ -191,9 +191,9 @@ public class MainActivity extends Activity {
 
             if (!oldValue.isEmpty() && !oldValue.equals(newValue)) {
                 String title = "Mess Update";
-                if (key.equals("notice")) title = "Naya Notice";
-                else if (key.equals("menu")) title = "Mess Menu Change Hua";
-                else if (key.equals("rate")) title = "Meal Amount Update Hua";
+                if (key.equals("notice")) title = "New Notice Posted";
+                else if (key.equals("menu")) title = "Mess Menu Updated";
+                else if (key.equals("rate")) title = "Meal Rate Updated";
 
                 showNotification(2000 + key.hashCode(), title, newValue);
             }
@@ -269,7 +269,7 @@ public class MainActivity extends Activity {
                 return;
             }
             this.doubleBackPressedOnce = true;
-            Toast.makeText(this, "Exit karne ke liye ek baar aur back dabayein", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Press back again to exit", Toast.LENGTH_SHORT).show();
             new Handler(Looper.getMainLooper()).postDelayed(() -> doubleBackPressedOnce = false, 2000);
         }
     }
